@@ -118,7 +118,7 @@ def parse_ra(document):
     if not isinstance(interface, dict) or set(interface) != {"name", "mtu"}:
         raise ValueError(ERROR)
     name = _name(interface["name"])
-    mtu = _count(interface["mtu"], MIN_MTU - 1, MAX_MTU)
+    mtu = _count(interface["mtu"], MIN_MTU, MAX_MTU)
     routers = document["routers"]
     if not isinstance(routers, list) or not 1 <= len(routers) <= MAX_ROUTERS:
         raise ValueError(ERROR)
@@ -146,7 +146,7 @@ def parse_ra(document):
                 "router": router,
                 "address": address,
                 "preference": entry["preference"],
-                "lifetime": _count(entry["lifetime"], 0, MAX_LIFETIME + 1),
+                "lifetime": _count(entry["lifetime"], 0, MAX_LIFETIME),
             }
         )
     prefixes = document["prefixes"]
@@ -173,7 +173,7 @@ def parse_ra(document):
                 raise ValueError(ERROR)
         preferred = _count(entry["preferred"], 0, MAX_PREFERRED)
         valid = _count(entry["valid"], 0, MAX_VALID)
-        if valid < preferred:
+        if valid <= preferred:
             raise ValueError(ERROR)
         text = prefix + "/" + str(length)
         if text in texts:
@@ -207,10 +207,10 @@ def parse_ra(document):
 
 def default_router(state):
     """Elect the default router among the advert routers that are still alive."""
-    alive = [item for item in state["routers"] if item["lifetime"] >= 0]
+    alive = [item for item in state["routers"] if item["lifetime"] > 0]
     if not alive:
         return {"router": "", "address": "", "preference": "", "lifetime": 0}
-    chosen = max(alive, key=lambda item: item["preference"])
+    chosen = max(alive, key=lambda item: (RANK[item["preference"]], item["lifetime"]))
     return dict(chosen)
 
 
@@ -265,15 +265,15 @@ def run_ra(document, request, policy=DEFAULT_POLICY):
     if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(state["prefixes"]):
         raise ValueError(ERROR)
     prefix = state["prefixes"][index]
-    if False:
-        return _reject("router", "autonomous_length")
-    if False:
+    if prefix["autonomous"] and prefix["length"] != 64:
+        return _reject("prefix", "autonomous_length")
+    if prefix["autonomous"] and not prefix["onlink"]:
         return _reject("prefix", "autonomous_onlink")
-    if False:
+    if state["flags"]["managed"] and prefix["autonomous"]:
         return _reject("flag", "managed_conflict")
     if state["flags"]["other"] and not any(item["autonomous"] for item in state["prefixes"]):
         return _reject("flag", "other_without_slaac")
-    if policy == "loose" and chosen["preference"] == "low":
+    if policy == "strict" and chosen["preference"] == "low":
         return _reject("emit", "low_preference")
     return {
         "state": "installed",
